@@ -83,5 +83,5 @@ dependencies {
     // It uses JUnit 4, so the vintage engine runs those tests on the JUnit 5 platform.
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("junit:junit:4.13.2")
-    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.10.1")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:6.1.3")
 }
