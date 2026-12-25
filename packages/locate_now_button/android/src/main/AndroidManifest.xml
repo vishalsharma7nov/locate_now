@@ -1,0 +1,4 @@
+<!-- Declares nothing: the app declares ACCESS_FINE_LOCATION (with
+     android:usesPermissionFlags="onlyForLocationButton" when fine location is
+     used only through the button). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

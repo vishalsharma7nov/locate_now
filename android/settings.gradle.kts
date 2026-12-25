@@ -1,1 +1,1 @@
-rootProject.name = "location_coordinates"
+rootProject.name = "locate_now"

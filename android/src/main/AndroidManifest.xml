@@ -1,6 +1,27 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Foreground location. Background access (ACCESS_BACKGROUND_LOCATION) is left to the
-         app: declaring it triggers Play Console review for every app using this plugin. -->
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!--
+      No permissions here on purpose. Under Google Play's Minimum Scope policy, every app that
+      ships ACCESS_FINE_LOCATION must file a location declaration, so the app chooses what to
+      declare (see README "Android setup"). The tracking service is declared by the app too,
+      because a location foreground service needs its own Play Console declaration.
+
+      The receivers below need no permission and do nothing unless the app uses geofences.
+    -->
+    <application>
+        <!-- Geofence transitions from Google Play services (explicit PendingIntent only). -->
+        <receiver
+            android:name="com.hovr.locate_now.GeofenceReceiver"
+            android:exported="false" />
+
+        <!-- Puts geofences back after reboot or update. Fires only if the app declares
+             RECEIVE_BOOT_COMPLETED; system broadcasts reach non-exported receivers. -->
+        <receiver
+            android:name="com.hovr.locate_now.GeofenceRestoreReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
 </manifest>

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/vishalsharma7nov/locate_now/security/advisories/new
+    about: Please do not report security problems in public issues.
+  - name: Ask a question
+    url: https://github.com/vishalsharma7nov/locate_now/discussions
+    about: Usage questions and ideas.

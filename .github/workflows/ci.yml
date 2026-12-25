@@ -1,0 +1,59 @@
+# Runs every check on each push and pull request: format, analyzer, Dart tests
+# with a coverage gate, Kotlin and Swift unit tests, generated-code drift, a web
+# build and a lint of these workflow files.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+      # check.sh calls fvm; on CI a thin shim forwards to the installed Flutter.
+      - name: fvm shim
+        run: |
+          mkdir -p "$HOME/bin"
+          printf '#!/bin/sh\nexec "$@"\n' > "$HOME/bin/fvm"
+          chmod +x "$HOME/bin/fvm"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get && (cd example && flutter pub get)
+      - name: tool/check.sh
+        run: |
+          SIM=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone[^(]*\(([0-9A-F-]{36})\)' | grep -oE '[0-9A-F-]{36}')
+          tool/check.sh "$SIM"
+
+  web-and-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: |
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/scripts/download-actionlint.bash) 1.7.12
+          ./actionlint -color
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+      - name: web build
+        run: cd example && flutter pub get && flutter build web

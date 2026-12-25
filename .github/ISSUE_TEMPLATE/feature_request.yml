@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest a new feature or a change.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do that the package does not allow today?
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could the API look?
+      render: dart
+  - type: input
+    id: platforms
+    attributes:
+      label: Which platforms need it?
+      placeholder: Android, iOS, macOS, web

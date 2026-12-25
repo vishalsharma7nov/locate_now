@@ -1,0 +1,17 @@
+# Repository-only files that pub.dev does not need. (.pubignore replaces
+# .gitignore for publishing, so the build outputs are listed again.)
+.dart_tool/
+.fvm/
+.github/
+.vscode/
+.idea/
+build/
+coverage/
+doc/api/
+**/.build/
+**/.swiftpm/
+**/.DS_Store
+packages/
+example/build/
+example/.dart_tool/
+pubspec.lock

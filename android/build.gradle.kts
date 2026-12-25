@@ -1,4 +1,4 @@
-group = "com.hovr.location_coordinates"
+group = "com.hovr.locate_now"
 version = "1.0-SNAPSHOT"
 
 buildscript {
@@ -26,7 +26,7 @@ plugins {
 }
 
 android {
-    namespace = "com.hovr.location_coordinates"
+    namespace = "com.hovr.locate_now"
 
     compileSdk = 36
 
@@ -68,10 +68,20 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        // Zero-warning rule: any compiler warning fails the build.
+        allWarningsAsErrors = true
     }
 }
 
 dependencies {
     implementation("com.google.android.gms:play-services-location:21.4.0")
+    implementation("com.google.android.gms:play-services-base:18.11.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
     testImplementation("org.jetbrains.kotlin:kotlin-test")
+    // Robolectric runs Android framework code (JSON, SharedPreferences, files) on the JVM.
+    // It uses JUnit 4, so the vintage engine runs those tests on the JUnit 5 platform.
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("junit:junit:4.13.2")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.10.1")
 }

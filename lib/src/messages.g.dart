@@ -6,8 +6,14 @@
 import 'dart:async';
 import 'dart:typed_data' show Float64List, Int32List, Int64List;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
-import 'package:meta/meta.dart' show immutable, protected, visibleForTesting;
+import 'package:meta/meta.dart'
+    show immutable, internal, protected, visibleForTesting;
+
+import './messages.g.dart'
+    if (dart.library.ffi) './messages.native_interop.g.dart'
+    as pigeon_native;
 
 Object? _extractReplyValueOrThrow(
   List<Object?>? replyList,
@@ -310,30 +316,29 @@ int _deepHash(Object? value) {
 
 /// Location access the user has granted to this app.
 enum LocationPermission {
-  /// Not granted. Asking again with `requestPermission` may show the dialog.
+  /// Not granted. `requestPermission` may show the system dialog.
   denied,
 
-  /// Not granted, and the system will no longer show the dialog. Send the user
-  /// to app settings with `openAppSettings`.
+  /// Not granted, and the system will not show the dialog again. Send the
+  /// user to app settings with `openAppSettings`.
   deniedForever,
 
-  /// Granted while the app is in use (foreground).
+  /// Granted while the app is in use.
   whileInUse,
 
-  /// Granted at all times, including in the background.
+  /// Granted at all times, including when the app is not in use.
   always,
 
-  /// iOS only: blocked by parental controls or device management. The user
-  /// cannot change it.
+  /// iOS and macOS only: blocked by parental controls or device management.
   restricted,
 }
 
-/// How accurate a fix should be. Higher accuracy uses more battery.
+/// Wanted accuracy. Higher accuracy uses more battery.
 enum LocationAccuracy {
-  /// City level (about 3 km). Android: passive, only fixes other apps asked for.
+  /// About 3 km. Android: passive, only fixes other apps asked for.
   lowest,
 
-  /// About 1 km (Android: low power, about 10 km city block level).
+  /// About 1 km (Android: about 10 km, low power).
   low,
 
   /// About 100 m. Good default for most apps.
@@ -346,22 +351,91 @@ enum LocationAccuracy {
   best,
 }
 
-/// One location fix sent from the device.
-///
-/// Optional values are null when the device did not measure them.
+/// How a stream gets its fixes.
+enum LocationMode {
+  /// Regular fixes at the chosen accuracy, interval and distance filter.
+  continuous,
+
+  /// Battery-saving fixes only after moving about 500 m (iOS and macOS:
+  /// significant-change service, which can relaunch the app; Android:
+  /// balanced power with a 500 m filter and batching).
+  significantChanges,
+
+  /// iOS only: places where the user stayed for a while (arrival and
+  /// departure). Lowest battery use. Other platforms fail with
+  /// `unsupportedPlatform`.
+  visits,
+}
+
+/// Where a fix came from.
+enum PositionSource {
+  /// Not reported by the device.
+  unknown,
+
+  /// Satellite positioning.
+  gps,
+
+  /// Wi-Fi and cell towers.
+  network,
+
+  /// Fused from several sources (Google Play services, Android 12+ fused
+  /// provider, Core Location).
+  fused,
+
+  /// Fixes other apps requested (Android passive provider).
+  passive,
+}
+
+/// iOS and macOS hint for how the device moves, used to save battery.
+/// Android ignores it.
+enum ActivityType {
+  /// Unknown movement.
+  other,
+
+  /// Car or other road vehicle.
+  automotive,
+
+  /// Walking, running, cycling.
+  fitness,
+
+  /// Boat, train or other non-road vehicle.
+  otherNavigation,
+
+  /// Aircraft.
+  airborne,
+}
+
+/// Whether a geofence was entered or left.
+enum GeofenceTransition {
+  /// The device moved inside the circle.
+  enter,
+
+  /// The device moved outside the circle.
+  exit,
+}
+
+/// One location fix sent from the device. Optional values are null when the
+/// device did not measure them.
 class Position {
   Position({
     required this.latitude,
     required this.longitude,
     required this.accuracyM,
     this.altitudeM,
+    this.ellipsoidalAltitudeM,
     this.altitudeAccuracyM,
     this.speedMps,
     this.speedAccuracyMps,
     this.headingDeg,
     this.headingAccuracyDeg,
     required this.timestampMs,
+    required this.ageMs,
     required this.isMocked,
+    required this.source,
+    this.satellites,
+    this.floor,
+    this.visitArrivalMs,
+    this.visitDepartureMs,
   });
 
   /// Latitude in degrees, -90 to 90 (WGS84).
@@ -373,8 +447,12 @@ class Position {
   /// Horizontal accuracy radius in metres (68% confidence).
   double accuracyM;
 
-  /// Altitude above the WGS84 ellipsoid (Android) or sea level (iOS), metres.
+  /// Altitude above mean sea level, metres. Android: only when the provider
+  /// reports it (Android 14+).
   double? altitudeM;
+
+  /// Altitude above the WGS84 ellipsoid, metres.
+  double? ellipsoidalAltitudeM;
 
   /// Vertical accuracy in metres.
   double? altitudeAccuracyM;
@@ -385,18 +463,38 @@ class Position {
   /// Speed accuracy in metres per second.
   double? speedAccuracyMps;
 
-  /// Direction of travel in degrees clockwise from true north, 0 to 360.
+  /// Direction of travel, degrees clockwise from true north (not the compass;
+  /// see `getHeadingStream`).
   double? headingDeg;
 
   /// Heading accuracy in degrees.
   double? headingAccuracyDeg;
 
-  /// Time of the fix, milliseconds since the Unix epoch (UTC).
+  /// Time of the fix, milliseconds since the Unix epoch (UTC, wall clock).
   int timestampMs;
 
-  /// True when the fix came from a mock provider (Android) or was simulated by
-  /// software (iOS).
+  /// Age of the fix when it was sent to Dart, milliseconds. Android uses the
+  /// monotonic clock, so it is right even when the wall clock changes.
+  int ageMs;
+
+  /// True when the fix came from a mock provider (Android) or was simulated
+  /// by software (iOS and macOS).
   bool isMocked;
+
+  /// Where the fix came from.
+  PositionSource source;
+
+  /// Android GPS provider only: satellites used for the fix.
+  int? satellites;
+
+  /// iOS only: building floor, when the venue supports it.
+  int? floor;
+
+  /// Visits mode only: arrival time, ms since the epoch; null when unknown.
+  int? visitArrivalMs;
+
+  /// Visits mode only: departure time; null while the user is still there.
+  int? visitDepartureMs;
 
   List<Object?> _toList() {
     return <Object?>[
@@ -404,13 +502,20 @@ class Position {
       longitude,
       accuracyM,
       altitudeM,
+      ellipsoidalAltitudeM,
       altitudeAccuracyM,
       speedMps,
       speedAccuracyMps,
       headingDeg,
       headingAccuracyDeg,
       timestampMs,
+      ageMs,
       isMocked,
+      source,
+      satellites,
+      floor,
+      visitArrivalMs,
+      visitDepartureMs,
     ];
   }
 
@@ -425,13 +530,20 @@ class Position {
       longitude: result[1]! as double,
       accuracyM: result[2]! as double,
       altitudeM: result[3] as double?,
-      altitudeAccuracyM: result[4] as double?,
-      speedMps: result[5] as double?,
-      speedAccuracyMps: result[6] as double?,
-      headingDeg: result[7] as double?,
-      headingAccuracyDeg: result[8] as double?,
-      timestampMs: result[9]! as int,
-      isMocked: result[10]! as bool,
+      ellipsoidalAltitudeM: result[4] as double?,
+      altitudeAccuracyM: result[5] as double?,
+      speedMps: result[6] as double?,
+      speedAccuracyMps: result[7] as double?,
+      headingDeg: result[8] as double?,
+      headingAccuracyDeg: result[9] as double?,
+      timestampMs: result[10]! as int,
+      ageMs: result[11]! as int,
+      isMocked: result[12]! as bool,
+      source: result[13]! as PositionSource,
+      satellites: result[14] as int?,
+      floor: result[15] as int?,
+      visitArrivalMs: result[16] as int?,
+      visitDepartureMs: result[17] as int?,
     );
   }
 
@@ -448,13 +560,20 @@ class Position {
         _deepEquals(longitude, other.longitude) &&
         _deepEquals(accuracyM, other.accuracyM) &&
         _deepEquals(altitudeM, other.altitudeM) &&
+        _deepEquals(ellipsoidalAltitudeM, other.ellipsoidalAltitudeM) &&
         _deepEquals(altitudeAccuracyM, other.altitudeAccuracyM) &&
         _deepEquals(speedMps, other.speedMps) &&
         _deepEquals(speedAccuracyMps, other.speedAccuracyMps) &&
         _deepEquals(headingDeg, other.headingDeg) &&
         _deepEquals(headingAccuracyDeg, other.headingAccuracyDeg) &&
         _deepEquals(timestampMs, other.timestampMs) &&
-        _deepEquals(isMocked, other.isMocked);
+        _deepEquals(ageMs, other.ageMs) &&
+        _deepEquals(isMocked, other.isMocked) &&
+        _deepEquals(source, other.source) &&
+        _deepEquals(satellites, other.satellites) &&
+        _deepEquals(floor, other.floor) &&
+        _deepEquals(visitArrivalMs, other.visitArrivalMs) &&
+        _deepEquals(visitDepartureMs, other.visitDepartureMs);
   }
 
   @override
@@ -463,7 +582,516 @@ class Position {
 
   @override
   String toString() {
-    return 'Position(latitude: $latitude, longitude: $longitude, accuracyM: $accuracyM, altitudeM: $altitudeM, altitudeAccuracyM: $altitudeAccuracyM, speedMps: $speedMps, speedAccuracyMps: $speedAccuracyMps, headingDeg: $headingDeg, headingAccuracyDeg: $headingAccuracyDeg, timestampMs: $timestampMs, isMocked: $isMocked)';
+    return 'Position(latitude: $latitude, longitude: $longitude, accuracyM: $accuracyM, altitudeM: $altitudeM, ellipsoidalAltitudeM: $ellipsoidalAltitudeM, altitudeAccuracyM: $altitudeAccuracyM, speedMps: $speedMps, speedAccuracyMps: $speedAccuracyMps, headingDeg: $headingDeg, headingAccuracyDeg: $headingAccuracyDeg, timestampMs: $timestampMs, ageMs: $ageMs, isMocked: $isMocked, source: $source, satellites: $satellites, floor: $floor, visitArrivalMs: $visitArrivalMs, visitDepartureMs: $visitDepartureMs)';
+  }
+}
+
+/// Everything that decides whether a fix can be fetched right now.
+class LocationStatus {
+  LocationStatus({
+    required this.permission,
+    required this.precise,
+    required this.serviceEnabled,
+    required this.playServicesAvailable,
+    required this.shouldShowRationale,
+    required this.backgroundDeclared,
+    required this.notificationsAllowed,
+    required this.batteryOptimized,
+    required this.locationButtonOnly,
+  });
+
+  /// App permission.
+  LocationPermission permission;
+
+  /// True when precise location is allowed; false for approximate only
+  /// (Android coarse, iOS reduced accuracy) or no permission.
+  bool precise;
+
+  /// Device location switch.
+  bool serviceEnabled;
+
+  /// Android: Google Play services usable. Without it the plugin falls back
+  /// to the platform location API. Always true elsewhere.
+  bool playServicesAvailable;
+
+  /// Android: show your own explanation before asking again. Always false
+  /// elsewhere.
+  bool shouldShowRationale;
+
+  /// The app declared what background tracking needs (Android: the
+  /// foreground service; iOS: `UIBackgroundModes` `location`).
+  bool backgroundDeclared;
+
+  /// Android 13+: the app may show notifications, which the background
+  /// tracking notification needs to be visible. Always true elsewhere.
+  bool notificationsAllowed;
+
+  /// Android: battery optimisation applies to this app, so some phones stop
+  /// background tracking. iOS: Low Power Mode is on. False elsewhere.
+  bool batteryOptimized;
+
+  /// Android 17+: the manifest marks `ACCESS_FINE_LOCATION` as
+  /// `onlyForLocationButton`, so precise location comes only from the system
+  /// location button. False elsewhere.
+  bool locationButtonOnly;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      permission,
+      precise,
+      serviceEnabled,
+      playServicesAvailable,
+      shouldShowRationale,
+      backgroundDeclared,
+      notificationsAllowed,
+      batteryOptimized,
+      locationButtonOnly,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static LocationStatus decode(Object result) {
+    result as List<Object?>;
+    return LocationStatus(
+      permission: result[0]! as LocationPermission,
+      precise: result[1]! as bool,
+      serviceEnabled: result[2]! as bool,
+      playServicesAvailable: result[3]! as bool,
+      shouldShowRationale: result[4]! as bool,
+      backgroundDeclared: result[5]! as bool,
+      notificationsAllowed: result[6]! as bool,
+      batteryOptimized: result[7]! as bool,
+      locationButtonOnly: result[8]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! LocationStatus || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(permission, other.permission) &&
+        _deepEquals(precise, other.precise) &&
+        _deepEquals(serviceEnabled, other.serviceEnabled) &&
+        _deepEquals(playServicesAvailable, other.playServicesAvailable) &&
+        _deepEquals(shouldShowRationale, other.shouldShowRationale) &&
+        _deepEquals(backgroundDeclared, other.backgroundDeclared) &&
+        _deepEquals(notificationsAllowed, other.notificationsAllowed) &&
+        _deepEquals(batteryOptimized, other.batteryOptimized) &&
+        _deepEquals(locationButtonOnly, other.locationButtonOnly);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'LocationStatus(permission: $permission, precise: $precise, serviceEnabled: $serviceEnabled, playServicesAvailable: $playServicesAvailable, shouldShowRationale: $shouldShowRationale, backgroundDeclared: $backgroundDeclared, notificationsAllowed: $notificationsAllowed, batteryOptimized: $batteryOptimized, locationButtonOnly: $locationButtonOnly)';
+  }
+}
+
+/// Settings for a position stream or background tracking.
+class StreamSettings {
+  StreamSettings({
+    required this.accuracy,
+    required this.distanceFilterM,
+    required this.intervalMs,
+    required this.maxUpdateDelayMs,
+    required this.background,
+    required this.activityType,
+    required this.pauseAutomatically,
+    required this.mode,
+    this.notificationTitle,
+    this.notificationText,
+    this.notificationIcon,
+    this.notificationStopLabel,
+  });
+
+  LocationAccuracy accuracy;
+
+  /// Minimum metres moved between fixes; 0 sends all.
+  double distanceFilterM;
+
+  /// Android: target time between fixes.
+  int intervalMs;
+
+  /// Android: batch fixes up to this delay to save battery; 0 disables.
+  int maxUpdateDelayMs;
+
+  /// Keep sending fixes while the app is in the background.
+  bool background;
+
+  /// iOS and macOS movement hint.
+  ActivityType activityType;
+
+  /// iOS and macOS: let the system pause updates when the device is not moving.
+  bool pauseAutomatically;
+
+  /// How fixes are produced.
+  LocationMode mode;
+
+  /// Android background notification title; native default when null.
+  String? notificationTitle;
+
+  /// Android background notification text; native default when null.
+  String? notificationText;
+
+  /// Android: drawable resource name for the notification small icon (for
+  /// example `ic_stat_location`); the app icon when null.
+  String? notificationIcon;
+
+  /// Android: label of a "Stop" action on the notification; no action when
+  /// null. Tapping it ends tracking as if the app stopped it.
+  String? notificationStopLabel;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      accuracy,
+      distanceFilterM,
+      intervalMs,
+      maxUpdateDelayMs,
+      background,
+      activityType,
+      pauseAutomatically,
+      mode,
+      notificationTitle,
+      notificationText,
+      notificationIcon,
+      notificationStopLabel,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static StreamSettings decode(Object result) {
+    result as List<Object?>;
+    return StreamSettings(
+      accuracy: result[0]! as LocationAccuracy,
+      distanceFilterM: result[1]! as double,
+      intervalMs: result[2]! as int,
+      maxUpdateDelayMs: result[3]! as int,
+      background: result[4]! as bool,
+      activityType: result[5]! as ActivityType,
+      pauseAutomatically: result[6]! as bool,
+      mode: result[7]! as LocationMode,
+      notificationTitle: result[8] as String?,
+      notificationText: result[9] as String?,
+      notificationIcon: result[10] as String?,
+      notificationStopLabel: result[11] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! StreamSettings || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(accuracy, other.accuracy) &&
+        _deepEquals(distanceFilterM, other.distanceFilterM) &&
+        _deepEquals(intervalMs, other.intervalMs) &&
+        _deepEquals(maxUpdateDelayMs, other.maxUpdateDelayMs) &&
+        _deepEquals(background, other.background) &&
+        _deepEquals(activityType, other.activityType) &&
+        _deepEquals(pauseAutomatically, other.pauseAutomatically) &&
+        _deepEquals(mode, other.mode) &&
+        _deepEquals(notificationTitle, other.notificationTitle) &&
+        _deepEquals(notificationText, other.notificationText) &&
+        _deepEquals(notificationIcon, other.notificationIcon) &&
+        _deepEquals(notificationStopLabel, other.notificationStopLabel);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'StreamSettings(accuracy: $accuracy, distanceFilterM: $distanceFilterM, intervalMs: $intervalMs, maxUpdateDelayMs: $maxUpdateDelayMs, background: $background, activityType: $activityType, pauseAutomatically: $pauseAutomatically, mode: $mode, notificationTitle: $notificationTitle, notificationText: $notificationText, notificationIcon: $notificationIcon, notificationStopLabel: $notificationStopLabel)';
+  }
+}
+
+/// A circle to watch for entering or leaving.
+class Geofence {
+  Geofence({
+    required this.id,
+    required this.latitude,
+    required this.longitude,
+    required this.radiusM,
+    required this.notifyOnEntry,
+    required this.notifyOnExit,
+  });
+
+  /// App-chosen id, unique among this app's geofences.
+  String id;
+
+  double latitude;
+
+  double longitude;
+
+  /// Radius in metres.
+  double radiusM;
+
+  bool notifyOnEntry;
+
+  bool notifyOnExit;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      id,
+      latitude,
+      longitude,
+      radiusM,
+      notifyOnEntry,
+      notifyOnExit,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static Geofence decode(Object result) {
+    result as List<Object?>;
+    return Geofence(
+      id: result[0]! as String,
+      latitude: result[1]! as double,
+      longitude: result[2]! as double,
+      radiusM: result[3]! as double,
+      notifyOnEntry: result[4]! as bool,
+      notifyOnExit: result[5]! as bool,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! Geofence || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(id, other.id) &&
+        _deepEquals(latitude, other.latitude) &&
+        _deepEquals(longitude, other.longitude) &&
+        _deepEquals(radiusM, other.radiusM) &&
+        _deepEquals(notifyOnEntry, other.notifyOnEntry) &&
+        _deepEquals(notifyOnExit, other.notifyOnExit);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'Geofence(id: $id, latitude: $latitude, longitude: $longitude, radiusM: $radiusM, notifyOnEntry: $notifyOnEntry, notifyOnExit: $notifyOnExit)';
+  }
+}
+
+/// A geofence was entered or left.
+class GeofenceEvent {
+  GeofenceEvent({
+    required this.geofenceId,
+    required this.transition,
+    required this.timestampMs,
+    this.position,
+  });
+
+  String geofenceId;
+
+  GeofenceTransition transition;
+
+  /// When it happened, ms since the epoch.
+  int timestampMs;
+
+  /// Android: the fix that triggered it, when known.
+  Position? position;
+
+  List<Object?> _toList() {
+    return <Object?>[geofenceId, transition, timestampMs, position];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static GeofenceEvent decode(Object result) {
+    result as List<Object?>;
+    return GeofenceEvent(
+      geofenceId: result[0]! as String,
+      transition: result[1]! as GeofenceTransition,
+      timestampMs: result[2]! as int,
+      position: result[3] as Position?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! GeofenceEvent || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(geofenceId, other.geofenceId) &&
+        _deepEquals(transition, other.transition) &&
+        _deepEquals(timestampMs, other.timestampMs) &&
+        _deepEquals(position, other.position);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'GeofenceEvent(geofenceId: $geofenceId, transition: $transition, timestampMs: $timestampMs, position: $position)';
+  }
+}
+
+/// Something that happened while tracking or watching geofences, saved on
+/// the device until Dart takes it. Exactly one field is set.
+class BackgroundEvent {
+  BackgroundEvent({this.position, this.geofence, this.trackingStoppedCode});
+
+  Position? position;
+
+  GeofenceEvent? geofence;
+
+  /// Error code when background tracking ended on its own (location switched
+  /// off, permission removed); it is not restarted.
+  String? trackingStoppedCode;
+
+  List<Object?> _toList() {
+    return <Object?>[position, geofence, trackingStoppedCode];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static BackgroundEvent decode(Object result) {
+    result as List<Object?>;
+    return BackgroundEvent(
+      position: result[0] as Position?,
+      geofence: result[1] as GeofenceEvent?,
+      trackingStoppedCode: result[2] as String?,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! BackgroundEvent || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(position, other.position) &&
+        _deepEquals(geofence, other.geofence) &&
+        _deepEquals(trackingStoppedCode, other.trackingStoppedCode);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'BackgroundEvent(position: $position, geofence: $geofence, trackingStoppedCode: $trackingStoppedCode)';
+  }
+}
+
+/// Device compass reading.
+class Heading {
+  Heading({
+    required this.magneticHeadingDeg,
+    this.trueHeadingDeg,
+    this.accuracyDeg,
+    required this.needsCalibration,
+    required this.timestampMs,
+  });
+
+  /// Degrees clockwise from magnetic north, where the top of the device points
+  /// (portrait).
+  double magneticHeadingDeg;
+
+  /// Degrees clockwise from true north; null until a location is known.
+  double? trueHeadingDeg;
+
+  /// Expected error in degrees; null when unknown.
+  double? accuracyDeg;
+
+  /// The compass is unreliable; ask the user to move the phone in a figure 8.
+  bool needsCalibration;
+
+  int timestampMs;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      magneticHeadingDeg,
+      trueHeadingDeg,
+      accuracyDeg,
+      needsCalibration,
+      timestampMs,
+    ];
+  }
+
+  Object encode() {
+    return _toList();
+  }
+
+  static Heading decode(Object result) {
+    result as List<Object?>;
+    return Heading(
+      magneticHeadingDeg: result[0]! as double,
+      trueHeadingDeg: result[1] as double?,
+      accuracyDeg: result[2] as double?,
+      needsCalibration: result[3]! as bool,
+      timestampMs: result[4]! as int,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! Heading || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(magneticHeadingDeg, other.magneticHeadingDeg) &&
+        _deepEquals(trueHeadingDeg, other.trueHeadingDeg) &&
+        _deepEquals(accuracyDeg, other.accuracyDeg) &&
+        _deepEquals(needsCalibration, other.needsCalibration) &&
+        _deepEquals(timestampMs, other.timestampMs);
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => _deepHash(<Object?>[runtimeType, ..._toList()]);
+
+  @override
+  String toString() {
+    return 'Heading(magneticHeadingDeg: $magneticHeadingDeg, trueHeadingDeg: $trueHeadingDeg, accuracyDeg: $accuracyDeg, needsCalibration: $needsCalibration, timestampMs: $timestampMs)';
   }
 }
 
@@ -480,8 +1108,38 @@ class _PigeonCodec extends StandardMessageCodec {
     } else if (value is LocationAccuracy) {
       buffer.putUint8(130);
       writeValue(buffer, value.index);
-    } else if (value is Position) {
+    } else if (value is LocationMode) {
       buffer.putUint8(131);
+      writeValue(buffer, value.index);
+    } else if (value is PositionSource) {
+      buffer.putUint8(132);
+      writeValue(buffer, value.index);
+    } else if (value is ActivityType) {
+      buffer.putUint8(133);
+      writeValue(buffer, value.index);
+    } else if (value is GeofenceTransition) {
+      buffer.putUint8(134);
+      writeValue(buffer, value.index);
+    } else if (value is Position) {
+      buffer.putUint8(135);
+      writeValue(buffer, value.encode());
+    } else if (value is LocationStatus) {
+      buffer.putUint8(136);
+      writeValue(buffer, value.encode());
+    } else if (value is StreamSettings) {
+      buffer.putUint8(137);
+      writeValue(buffer, value.encode());
+    } else if (value is Geofence) {
+      buffer.putUint8(138);
+      writeValue(buffer, value.encode());
+    } else if (value is GeofenceEvent) {
+      buffer.putUint8(139);
+      writeValue(buffer, value.encode());
+    } else if (value is BackgroundEvent) {
+      buffer.putUint8(140);
+      writeValue(buffer, value.encode());
+    } else if (value is Heading) {
+      buffer.putUint8(141);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -498,34 +1156,178 @@ class _PigeonCodec extends StandardMessageCodec {
         final value = readValue(buffer) as int?;
         return value == null ? null : LocationAccuracy.values[value];
       case 131:
+        final value = readValue(buffer) as int?;
+        return value == null ? null : LocationMode.values[value];
+      case 132:
+        final value = readValue(buffer) as int?;
+        return value == null ? null : PositionSource.values[value];
+      case 133:
+        final value = readValue(buffer) as int?;
+        return value == null ? null : ActivityType.values[value];
+      case 134:
+        final value = readValue(buffer) as int?;
+        return value == null ? null : GeofenceTransition.values[value];
+      case 135:
         return Position.decode(readValue(buffer)!);
+      case 136:
+        return LocationStatus.decode(readValue(buffer)!);
+      case 137:
+        return StreamSettings.decode(readValue(buffer)!);
+      case 138:
+        return Geofence.decode(readValue(buffer)!);
+      case 139:
+        return GeofenceEvent.decode(readValue(buffer)!);
+      case 140:
+        return BackgroundEvent.decode(readValue(buffer)!);
+      case 141:
+        return Heading.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
     }
   }
 }
 
-class LocationCoordinatesHostApi {
-  /// Constructor for [LocationCoordinatesHostApi]. The [binaryMessenger] named argument is
+@internal
+const StandardMessageCodec pigeon_MessagesmessageCodec = _PigeonCodec();
+const String defaultInstanceName =
+    'PigeonDefaultClassName32uh4ui3lh445uh4h3l2l455g4y34u';
+
+@internal
+LocateNowHostApiForNativeInterop? pigeon_getInstance_LocateNowHostApi({
+  String channelName = defaultInstanceName,
+}) {
+  throw UnsupportedError(
+    'Native Interop is not supported on this platform. Use LocateNowHostApi instead.',
+  );
+}
+
+abstract class LocateNowHostApiForNativeInterop {
+  /// Returns instance of LocateNowHostApiForNativeInterop with specified [channelName] if one has been registered.
+  static LocateNowHostApiForNativeInterop? getInstance({
+    String channelName = defaultInstanceName,
+  }) => pigeon_native.pigeon_getInstance_LocateNowHostApi(
+    channelName: channelName,
+  );
+
+  Future<LocationStatus> getStatus();
+
+  Stream<LocationStatus> statusStream();
+
+  Future<LocationPermission> requestPermission(bool always);
+
+  Future<bool> requestPrecise(String purposeKey);
+
+  Future<bool> requestServiceEnable();
+
+  Future<bool> requestNotificationPermission();
+
+  Future<Position?> getLastKnownPosition();
+
+  Future<Position> getCurrentPosition(
+    LocationAccuracy accuracy,
+    int timeoutMs,
+    int maxAgeMs,
+    double? desiredAccuracyM,
+  );
+
+  Stream<Position> positionStream(StreamSettings settings);
+
+  Stream<Heading> headingStream(double filterDeg);
+
+  Future<void> startBackgroundTracking(StreamSettings settings);
+
+  Future<void> stopBackgroundTracking();
+
+  bool isBackgroundTracking();
+
+  Future<void> addGeofence(Geofence geofence);
+
+  Future<void> removeGeofence(String id);
+
+  List<Geofence> getGeofences();
+
+  void setBackgroundHandles(int dispatcherHandle, int handlerHandle);
+
+  int getHandlerHandle();
+
+  Stream<int> backgroundEventSignals();
+
+  List<BackgroundEvent> takeBackgroundEvents(int max);
+
+  void backgroundHandled();
+
+  void stopAll();
+
+  void setDebugLogging(bool enabled);
+
+  bool openAppSettings();
+
+  bool openLocationSettings();
+
+  bool openBatteryOptimizationSettings();
+}
+
+/// Error codes are listed in lib/src/exceptions.dart (`LocationFailure`).
+class LocateNowHostApi {
+  /// Constructor for [LocateNowHostApi]. The [binaryMessenger] named argument is
   /// available for dependency injection. If it is left null, the default
   /// BinaryMessenger will be used which routes to the host platform.
-  LocationCoordinatesHostApi({
+  LocateNowHostApi({
     BinaryMessenger? binaryMessenger,
     String messageChannelSuffix = '',
+    LocateNowHostApiForNativeInterop? nativeInteropApi,
   }) : pigeonVar_binaryMessenger = binaryMessenger,
        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty
            ? '.$messageChannelSuffix'
-           : '';
+           : '',
+       _nativeInteropApi = nativeInteropApi;
+
+  /// Creates an instance of [LocateNowHostApi] that requests an instance of
+  /// [LocateNowHostApiForNativeInterop] from the host platform with a matching instance name
+  /// to [messageChannelSuffix] or the default instance.
+  ///
+  /// Throws [ArgumentError] if no matching instance can be found.
+  factory LocateNowHostApi.createWithNativeInteropApi({
+    BinaryMessenger? binaryMessenger,
+    String messageChannelSuffix = '',
+  }) {
+    if (kIsWeb) {
+      throw UnsupportedError(
+        'Native Interop is not supported on this platform. Use the default constructor of LocateNowHostApi instead.',
+      );
+    }
+    final LocateNowHostApiForNativeInterop? nativeInteropApi =
+        LocateNowHostApiForNativeInterop.getInstance(
+          channelName: messageChannelSuffix.isEmpty
+              ? defaultInstanceName
+              : messageChannelSuffix,
+        );
+    if (nativeInteropApi == null) {
+      throw ArgumentError(
+        'No LocateNowHostApi instance with ${messageChannelSuffix.isEmpty ? 'no ' : ''}instance name ${messageChannelSuffix.isNotEmpty ? '"$messageChannelSuffix" ' : ''}found.',
+      );
+    }
+    return LocateNowHostApi(
+      binaryMessenger: binaryMessenger,
+      messageChannelSuffix: messageChannelSuffix,
+      nativeInteropApi: nativeInteropApi,
+    );
+  }
 
   final BinaryMessenger? pigeonVar_binaryMessenger;
   static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
 
   final String pigeonVar_messageChannelSuffix;
 
-  /// Current permission, without prompting.
-  Future<LocationPermission> checkPermission() async {
+  final LocateNowHostApiForNativeInterop? _nativeInteropApi;
+
+  /// Current status, without prompting.
+  Future<LocationStatus> getStatus() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.getStatus();
+    }
     final pigeonVar_channelName =
-        'dev.flutter.pigeon.location_coordinates.LocationCoordinatesHostApi.checkPermission$pigeonVar_messageChannelSuffix';
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.getStatus$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -538,13 +1340,33 @@ class LocationCoordinatesHostApi {
       pigeonVar_channelName,
       isNullValid: false,
     );
-    return pigeonVar_replyValue! as LocationPermission;
+    return pigeonVar_replyValue! as LocationStatus;
   }
 
-  /// Shows the system dialog when it can; returns the permission afterwards.
-  Future<LocationPermission> requestPermission(bool always) async {
+  /// Current status on listen, then every change.
+  Stream<LocationStatus> statusStream() {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.statusStream();
+    }
     final pigeonVar_channelName =
-        'dev.flutter.pigeon.location_coordinates.LocationCoordinatesHostApi.requestPermission$pigeonVar_messageChannelSuffix';
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.statusStream$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<LocationStatus>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) =>
+          pigeonVar_event! as LocationStatus,
+    );
+  }
+
+  /// Shows the system dialog when the system allows it.
+  Future<LocationPermission> requestPermission(bool always) async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.requestPermission(always);
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.requestPermission$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -562,92 +1384,39 @@ class LocationCoordinatesHostApi {
     return pigeonVar_replyValue! as LocationPermission;
   }
 
-  /// Whether the device location switch is on. Async because iOS warns when
-  /// this is read on the main thread.
-  Future<bool> isLocationServiceEnabled() async {
+  /// Asks to upgrade approximate location to precise. iOS: temporary full
+  /// accuracy for [purposeKey] (key of `NSLocationTemporaryUsageDescriptionDictionary`).
+  Future<bool> requestPrecise(String purposeKey) async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.requestPrecise(purposeKey);
+    }
     final pigeonVar_channelName =
-        'dev.flutter.pigeon.location_coordinates.LocationCoordinatesHostApi.isLocationServiceEnabled$pigeonVar_messageChannelSuffix';
-    final pigeonVar_channel = BasicMessageChannel<Object?>(
-      pigeonVar_channelName,
-      pigeonChannelCodec,
-      binaryMessenger: pigeonVar_binaryMessenger,
-    );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
-    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
-    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-      pigeonVar_replyList,
-      pigeonVar_channelName,
-      isNullValid: false,
-    );
-    return pigeonVar_replyValue! as bool;
-  }
-
-  /// Cached fix, or null. Errors: PERMISSION_DENIED.
-  Future<Position?> getLastKnownPosition() async {
-    final pigeonVar_channelName =
-        'dev.flutter.pigeon.location_coordinates.LocationCoordinatesHostApi.getLastKnownPosition$pigeonVar_messageChannelSuffix';
-    final pigeonVar_channel = BasicMessageChannel<Object?>(
-      pigeonVar_channelName,
-      pigeonChannelCodec,
-      binaryMessenger: pigeonVar_binaryMessenger,
-    );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
-    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
-    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-      pigeonVar_replyList,
-      pigeonVar_channelName,
-      isNullValid: true,
-    );
-    return pigeonVar_replyValue as Position?;
-  }
-
-  /// Fresh fix, or null after [timeoutMs].
-  /// Errors: PERMISSION_DENIED, SERVICE_DISABLED, LOCATION_ERROR.
-  Future<Position?> getCurrentPosition(
-    LocationAccuracy accuracy,
-    int timeoutMs,
-  ) async {
-    final pigeonVar_channelName =
-        'dev.flutter.pigeon.location_coordinates.LocationCoordinatesHostApi.getCurrentPosition$pigeonVar_messageChannelSuffix';
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.requestPrecise$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
-      <Object?>[accuracy, timeoutMs],
+      <Object?>[purposeKey],
     );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
       pigeonVar_replyList,
       pigeonVar_channelName,
-      isNullValid: true,
+      isNullValid: false,
     );
-    return pigeonVar_replyValue as Position?;
+    return pigeonVar_replyValue! as bool;
   }
 
-  /// Fixes until the subscription is cancelled.
-  /// Errors: PERMISSION_DENIED, SERVICE_DISABLED, LOCATION_ERROR.
-  Stream<Position> positionStream(
-    LocationAccuracy accuracy,
-    double distanceFilterM,
-    int intervalMs,
-  ) {
+  /// Android: shows the Google Play "turn on location" dialog. Elsewhere it
+  /// returns the current switch state.
+  Future<bool> requestServiceEnable() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.requestServiceEnable();
+    }
     final pigeonVar_channelName =
-        'dev.flutter.pigeon.location_coordinates.LocationCoordinatesHostApi.positionStream$pigeonVar_messageChannelSuffix';
-    return _pigeonChannelStream<Position>(
-      controlChannelName: pigeonVar_channelName,
-      codec: pigeonChannelCodec,
-      binaryMessenger: pigeonVar_binaryMessenger,
-      arguments: <Object?>[accuracy, distanceFilterM, intervalMs],
-      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as Position,
-    );
-  }
-
-  /// Opens this app's page in system settings. Returns true when it opened.
-  Future<bool> openAppSettings() async {
-    final pigeonVar_channelName =
-        'dev.flutter.pigeon.location_coordinates.LocationCoordinatesHostApi.openAppSettings$pigeonVar_messageChannelSuffix';
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.requestServiceEnable$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -663,10 +1432,458 @@ class LocationCoordinatesHostApi {
     return pigeonVar_replyValue! as bool;
   }
 
-  /// Opens the system location settings. Returns true when it opened.
-  Future<bool> openLocationSettings() async {
+  /// Android 13+: asks to show notifications. True when allowed afterwards.
+  Future<bool> requestNotificationPermission() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.requestNotificationPermission();
+    }
     final pigeonVar_channelName =
-        'dev.flutter.pigeon.location_coordinates.LocationCoordinatesHostApi.openLocationSettings$pigeonVar_messageChannelSuffix';
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.requestNotificationPermission$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as bool;
+  }
+
+  /// Cached fix, or null.
+  Future<Position?> getLastKnownPosition() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.getLastKnownPosition();
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.getLastKnownPosition$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as Position?;
+  }
+
+  /// Fresh fix no older than [maxAgeMs]. When [desiredAccuracyM] is set,
+  /// waits for a fix that accurate and returns the best one at [timeoutMs];
+  /// fails with TIMEOUT only when no fix arrived.
+  Future<Position> getCurrentPosition(
+    LocationAccuracy accuracy,
+    int timeoutMs,
+    int maxAgeMs,
+    double? desiredAccuracyM,
+  ) async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.getCurrentPosition(
+        accuracy,
+        timeoutMs,
+        maxAgeMs,
+        desiredAccuracyM,
+      );
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.getCurrentPosition$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[accuracy, timeoutMs, maxAgeMs, desiredAccuracyM],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as Position;
+  }
+
+  /// Fixes until the subscription is cancelled.
+  Stream<Position> positionStream(StreamSettings settings) {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.positionStream(settings);
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.positionStream$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<Position>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: <Object?>[settings],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as Position,
+    );
+  }
+
+  /// Compass readings that changed by at least [filterDeg].
+  Stream<Heading> headingStream(double filterDeg) {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.headingStream(filterDeg);
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.headingStream$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<Heading>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: <Object?>[filterDeg],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as Heading,
+    );
+  }
+
+  /// Starts tracking owned by native code: it keeps running when the app is
+  /// closed, and fixes are saved for `takeBackgroundEvents`.
+  Future<void> startBackgroundTracking(StreamSettings settings) async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.startBackgroundTracking(settings);
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.startBackgroundTracking$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[settings],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<void> stopBackgroundTracking() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.stopBackgroundTracking();
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.stopBackgroundTracking$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<bool> isBackgroundTracking() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.isBackgroundTracking();
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.isBackgroundTracking$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as bool;
+  }
+
+  /// Adds or replaces the geofence with the same id.
+  Future<void> addGeofence(Geofence geofence) async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.addGeofence(geofence);
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.addGeofence$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[geofence],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<void> removeGeofence(String id) async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.removeGeofence(id);
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.removeGeofence$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[id],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  Future<List<Geofence>> getGeofences() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.getGeofences();
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.getGeofences$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>).cast<Geofence>();
+  }
+
+  /// Saves the callback handles of the background entry point and the app's
+  /// handler; 0 clears them.
+  Future<void> setBackgroundHandles(
+    int dispatcherHandle,
+    int handlerHandle,
+  ) async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.setBackgroundHandles(
+        dispatcherHandle,
+        handlerHandle,
+      );
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.setBackgroundHandles$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[dispatcherHandle, handlerHandle],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// The app's handler handle, or 0.
+  Future<int> getHandlerHandle() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.getHandlerHandle();
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.getHandlerHandle$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as int;
+  }
+
+  /// Emits whenever saved background events are waiting.
+  Stream<int> backgroundEventSignals() {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.backgroundEventSignals();
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.backgroundEventSignals$pigeonVar_messageChannelSuffix';
+    return _pigeonChannelStream<int>(
+      controlChannelName: pigeonVar_channelName,
+      codec: pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+      arguments: const <Object?>[],
+      decodeEvent: (Object? pigeonVar_event) => pigeonVar_event! as int,
+    );
+  }
+
+  /// Removes and returns up to [max] saved events, oldest first.
+  Future<List<BackgroundEvent>> takeBackgroundEvents(int max) async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.takeBackgroundEvents(max);
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.takeBackgroundEvents$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[max],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>).cast<BackgroundEvent>();
+  }
+
+  /// The background isolate finished handling events; native code may stop
+  /// its engine when nothing else needs it.
+  Future<void> backgroundHandled() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.backgroundHandled();
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.backgroundHandled$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Ends every request this engine started (hot restart leaves them running).
+  Future<void> stopAll() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.stopAll();
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.stopAll$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Logs native decisions (never coordinates) to logcat / the system log.
+  Future<void> setDebugLogging(bool enabled) async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.setDebugLogging(enabled);
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.setDebugLogging$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[enabled],
+    );
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+  }
+
+  /// Opens this app's page in system settings. True when it opened.
+  Future<bool> openAppSettings() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.openAppSettings();
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.openAppSettings$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as bool;
+  }
+
+  /// Opens the location settings (iOS: app settings). True when it opened.
+  Future<bool> openLocationSettings() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.openLocationSettings();
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.openLocationSettings$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return pigeonVar_replyValue! as bool;
+  }
+
+  /// Android: opens the battery optimisation list. False elsewhere.
+  Future<bool> openBatteryOptimizationSettings() async {
+    if (_nativeInteropApi != null) {
+      return _nativeInteropApi.openBatteryOptimizationSettings();
+    }
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.locate_now.LocateNowHostApi.openBatteryOptimizationSettings$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,

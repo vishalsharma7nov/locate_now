@@ -1,0 +1,19 @@
+# Weekly update pull requests. Pigeon and JNIgen are pinned on purpose (their
+# output is committed); update them by hand with tool/regenerate.sh.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: pub
+    directory: /
+    schedule: { interval: weekly }
+    ignore:
+      - dependency-name: pigeon
+      - dependency-name: jnigen
+  - package-ecosystem: pub
+    directory: /example
+    schedule: { interval: weekly }
+  - package-ecosystem: gradle
+    directory: /android
+    schedule: { interval: weekly }

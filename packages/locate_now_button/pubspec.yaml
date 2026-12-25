@@ -1,0 +1,32 @@
+name: locate_now_button
+description: >-
+  Android 17's system location button for Flutter: one tap grants one session
+  of precise location, as Google Play requires for one-time location features.
+  Companion to locate_now.
+version: 0.1.0
+repository: https://github.com/vishalsharma7nov/locate_now/tree/main/packages/locate_now_button
+issue_tracker: https://github.com/vishalsharma7nov/locate_now/issues
+topics:
+  - location
+  - permissions
+  - android
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.hovr.locate_now_button
+        pluginClass: LocationButtonPlugin

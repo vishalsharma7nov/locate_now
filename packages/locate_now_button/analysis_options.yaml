@@ -1,0 +1,30 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  # Zero-warning rule: strict type checks on top of the default lints.
+  language:
+    strict-casts: true
+    strict-inference: true
+    strict-raw-types: true
+  errors:
+    unawaited_futures: error
+    avoid_dynamic_calls: error
+  exclude:
+    - build/**
+    - android/**
+    - ios/**
+    - lib/src/*.g.dart
+    - lib/src/*.g.*.dart
+    - tool/pigeon/**
+
+linter:
+  rules:
+    - always_declare_return_types
+    - avoid_dynamic_calls
+    - cancel_subscriptions
+    - close_sinks
+    - prefer_final_locals
+    - prefer_final_in_for_each
+    - unawaited_futures
+    - unnecessary_lambdas
+    - use_named_constants

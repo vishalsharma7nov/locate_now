@@ -1,0 +1,36 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems: please do not open an issue; see SECURITY.md.
+        Please never paste real coordinates; round or replace them.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps or a minimal code sample
+      render: dart
+    validations: { required: true }
+  - type: input
+    id: failure
+    attributes:
+      label: LocationFailure reason and message, if any
+      placeholder: e.g. serviceDisabled - Device location is turned off.
+  - type: input
+    id: versions
+    attributes:
+      label: Package, Flutter and OS versions
+      placeholder: locate_now 0.3.0, Flutter 3.50.4, Android 16 (Pixel 8) / iOS 18.4 (iPhone 15)
+    validations: { required: true }
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs with `setDebugLogging(true)` (logcat tag LocateNow / Console)
+      render: text
