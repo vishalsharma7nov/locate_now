@@ -1,3 +1,14 @@
+## 0.3.1
+
+### Fixed
+
+- **Android build failed in apps that keep AGP's old DSL** (`android.newDsl=false`,
+  for example because the `com.google.protobuf` Gradle plugin needs it): Gradle
+  stopped in `android/build.gradle.kts` with `DefaultAndroidSourceSet_Decorated
+  cannot be cast to ... AndroidLibrarySourceSet`. The plugin no longer sets
+  `sourceSets`; AGP's built-in Kotlin already compiles `src/main/kotlin` and
+  `src/test/kotlin`. Nothing to change in your app: update to 0.3.1.
+
 ## 0.3.0
 
 Background tracking after the app is closed, geofences, compass, macOS and web,

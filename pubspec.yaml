@@ -2,7 +2,7 @@ name: locate_now
 description: >-
   Device location for Android (Kotlin over JNI), iOS, macOS and web: a reason
   for every failure, background tracking, geofences and compass.
-version: 0.3.0
+version: 0.3.1
 repository: https://github.com/vishalsharma7nov/locate_now
 issue_tracker: https://github.com/vishalsharma7nov/locate_now/issues
 documentation: https://github.com/vishalsharma7nov/locate_now/tree/main/doc
