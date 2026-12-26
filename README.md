@@ -1,8 +1,6 @@
 # locate_now
 
 [![pub package](https://img.shields.io/pub/v/locate_now.svg)](https://pub.dev/packages/locate_now)
-[![ci](https://github.com/vishalsharma7nov/locate_now/actions/workflows/ci.yml/badge.svg)](https://github.com/vishalsharma7nov/locate_now/actions/workflows/ci.yml)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/vishalsharma7nov/locate_now/badge)](https://securityscorecards.dev/viewer/?uri=github.com/vishalsharma7nov/locate_now)
 [![License: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](LICENSE)
 
 Device location for Flutter, from native code: one-off fixes, live tracking,

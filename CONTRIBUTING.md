@@ -40,8 +40,8 @@ The Dart ↔ native API is defined once in `pigeon/messages.dart`. After editing
 tool/regenerate.sh     # Pigeon, Kotlin compile, JNIgen, dart format
 ```
 
-Commit the generated files (`lib/src/*.g.dart`, `*.g.kt`, `*.g.swift`); CI fails
-when they are stale. Pigeon and JNIgen are pinned to exact versions on purpose.
+Commit the generated files (`lib/src/*.g.dart`, `*.g.kt`, `*.g.swift`); `tool/check.sh`
+fails when they are stale. Pigeon and JNIgen are pinned to exact versions on purpose.
 
 ## Testing on devices
 
@@ -50,13 +50,15 @@ emulators and simulators and for running the integration tests.
 
 ## Pull requests
 
-Keep them small and focused, fill in the template, and make sure CI is green.
+Keep them small and focused, fill in the template, and run `tool/check.sh` before
+opening one: the repository has no CI, so this is the only check.
 By contributing you agree that your work is released under the
 [BSD-3-Clause license](LICENSE).
 
 ## Releasing (maintainers)
 
 1. Bump `version` in `pubspec.yaml` and add the CHANGELOG entry.
-2. Merge to `main`, then push a tag `vX.Y.Z` that matches the version.
-3. The `publish` workflow checks the tag and publishes to pub.dev
-   (automated publishing; no stored secrets).
+2. Run `tool/check.sh <ios-simulator-id>`; every step must pass.
+3. Merge to `main`, then push a tag `vX.Y.Z` that matches the version.
+4. To publish to pub.dev, run `fvm flutter pub publish --dry-run`, then
+   `fvm flutter pub publish` (nothing publishes automatically).

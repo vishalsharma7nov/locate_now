@@ -1,3 +1,12 @@
+## Unreleased
+
+### Removed
+
+- **GitHub Actions and Dependabot:** the `ci`, `publish` and `scorecard` workflows
+  and `.github/dependabot.yml`. Nothing runs on GitHub any more: run `tool/check.sh`
+  before a pull request or release, and publish to pub.dev by hand (see
+  CONTRIBUTING.md). No change to the package or for apps that use it.
+
 ## 0.3.1
 
 ### Fixed
